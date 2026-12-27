@@ -232,12 +232,12 @@ export default function IncidentsPage() {
 
                         {/* Status */}
                         <td className="px-3 py-2.5">
-                          <span className={clsx('text-[10px] font-mono px-2 py-0.5 rounded', {
+                          <span className={clsx('text-[10px] font-mono px-2 py-0.5 rounded', ({
                             'active':        'text-nv-red bg-nv-red/10',
                             'acknowledged':  'text-nv-amber bg-nv-amber/10',
                             'resolved':      'text-nv-accent bg-nv-accent/10',
                             'false_positive':'text-nv-muted bg-nv-border',
-                          }[inc.status] || 'text-nv-muted')}>
+                          } as Record<string, string>)[inc.status] || 'text-nv-muted')}>
                             {inc.status}
                           </span>
                         </td>

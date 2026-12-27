@@ -4,12 +4,13 @@ NeuroVision AI — Analytics REST API
 from __future__ import annotations
 
 from typing import Optional
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from db.models import CrowdAnalytics, Detection, Incident, SystemMetrics, get_db
 from core.streaming.manager import stream_manager
+from db.models import CrowdAnalytics, Detection, Incident, SystemMetrics, get_db, iso, utcnow
 
 router = APIRouter()
 
@@ -21,8 +22,8 @@ async def crowd_timeline(
     db: AsyncSession = Depends(get_db),
 ):
     """Crowd density timeline for a camera."""
-    from datetime import datetime, timedelta
-    cutoff = datetime.utcnow() - timedelta(hours=hours)
+    from datetime import timedelta
+    cutoff = utcnow() - timedelta(hours=hours)
     q = (
         select(CrowdAnalytics)
         .where(CrowdAnalytics.camera_id == camera_id)
@@ -33,7 +34,7 @@ async def crowd_timeline(
     rows = result.scalars().all()
     return [
         {
-            "timestamp": r.timestamp.isoformat(),
+            "timestamp": iso(r.timestamp),
             "person_count": r.person_count,
             "congestion_score": r.congestion_score,
         }
@@ -48,8 +49,8 @@ async def detection_heatmap(
     db: AsyncSession = Depends(get_db),
 ):
     """Aggregated detection positions for spatial heatmap."""
-    from datetime import datetime, timedelta
-    cutoff = datetime.utcnow() - timedelta(hours=hours)
+    from datetime import timedelta
+    cutoff = utcnow() - timedelta(hours=hours)
     q = select(
         Detection.bbox_x, Detection.bbox_y,
         func.count(Detection.id).label("hits")
@@ -66,8 +67,8 @@ async def system_metrics_history(
     hours: int = Query(default=1, le=24),
     db: AsyncSession = Depends(get_db),
 ):
-    from datetime import datetime, timedelta
-    cutoff = datetime.utcnow() - timedelta(hours=hours)
+    from datetime import timedelta
+    cutoff = utcnow() - timedelta(hours=hours)
     q = (
         select(SystemMetrics)
         .where(SystemMetrics.timestamp >= cutoff)
@@ -78,7 +79,7 @@ async def system_metrics_history(
     rows = result.scalars().all()
     return [
         {
-            "timestamp": r.timestamp.isoformat(),
+            "timestamp": iso(r.timestamp),
             "cpu_percent": r.cpu_percent,
             "memory_percent": r.memory_percent,
             "gpu_percent": r.gpu_percent,
@@ -95,8 +96,8 @@ async def incident_timeline(
     hours: int = Query(default=24, le=168),
     db: AsyncSession = Depends(get_db),
 ):
-    from datetime import datetime, timedelta
-    cutoff = datetime.utcnow() - timedelta(hours=hours)
+    from datetime import timedelta
+    cutoff = utcnow() - timedelta(hours=hours)
     q = (
         select(Incident)
         .where(Incident.created_at >= cutoff)
@@ -115,7 +116,7 @@ async def incident_timeline(
             "severity": r.severity.value,
             "title": r.title,
             "confidence_score": r.confidence_score,
-            "created_at": r.created_at.isoformat(),
+            "created_at": iso(r.created_at),
         }
         for r in rows
     ]

@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from db.models import Alert, AlertStatus, Incident, IncidentSeverity, IncidentType, get_db
+from db.models import AlertStatus, Camera, Incident, IncidentSeverity, IncidentType, get_db, iso, utcnow
 
 router = APIRouter()
 
@@ -29,9 +29,6 @@ class IncidentResponse(BaseModel):
     snapshot_path: Optional[str]
     created_at: str
 
-    class Config:
-        from_attributes = True
-
     @classmethod
     def from_orm_safe(cls, obj: Incident) -> "IncidentResponse":
         return cls(
@@ -45,7 +42,7 @@ class IncidentResponse(BaseModel):
             ai_summary=obj.ai_summary,
             confidence_score=obj.confidence_score,
             snapshot_path=obj.snapshot_path,
-            created_at=obj.created_at.isoformat(),
+            created_at=iso(obj.created_at),
         )
 
 
@@ -71,8 +68,8 @@ async def list_incidents(
     incident_type: Optional[IncidentType] = None,
     severity: Optional[IncidentSeverity] = None,
     status: Optional[AlertStatus] = None,
-    limit: int = Query(default=50, le=500),
-    offset: int = 0,
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
 ):
     q = select(Incident).order_by(desc(Incident.created_at))
@@ -88,11 +85,13 @@ async def list_incidents(
 
     result = await db.execute(q)
     incidents = result.scalars().all()
-    return [IncidentResponse.from_orm_safe(i).__dict__ for i in incidents]
+    return [IncidentResponse.from_orm_safe(i).model_dump() for i in incidents]
 
 
 @router.post("", status_code=201)
 async def create_incident(body: IncidentCreate, db: AsyncSession = Depends(get_db)):
+    if not await db.get(Camera, body.camera_id):
+        raise HTTPException(status_code=404, detail="Camera not found")
     inc = Incident(
         id=str(uuid.uuid4()),
         camera_id=body.camera_id,
@@ -122,12 +121,11 @@ async def acknowledge_incident(
     body: IncidentAcknowledge,
     db: AsyncSession = Depends(get_db),
 ):
-    from datetime import datetime
     inc = await _get_or_404(incident_id, db)
     inc.status = AlertStatus.RESOLVED
     inc.resolved_by = body.resolved_by
     inc.resolution_notes = body.resolution_notes
-    inc.resolved_at = datetime.utcnow()
+    inc.resolved_at = utcnow()
     await db.flush()
     return {"incident_id": incident_id, "status": "acknowledged"}
 

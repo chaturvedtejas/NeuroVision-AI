@@ -20,8 +20,9 @@ export default function CamerasPage() {
 
   const createMutation = useMutation({
     mutationFn: camerasApi.create,
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['cameras'] }); setShowAdd(false) },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['cameras'] }); setShowAdd(false); setForm({ name: '', location: '', stream_url: '0' }) },
   })
+  const errorText = (e: any) => { const d = e?.response?.data?.detail; return typeof d === 'string' ? d : e?.message }
 
   const startMutation = useMutation({
     mutationFn: (id: string) => camerasApi.start(id),
@@ -64,8 +65,9 @@ export default function CamerasPage() {
               value={form.stream_url} onChange={(e) => setForm({ ...form, stream_url: e.target.value })} />
           </div>
           <p className="text-[10px] text-nv-muted mt-2">
-            Webcam: enter 0 (or 1, 2…) | RTSP: rtsp://user:pass@ip/stream | File: /path/to/video.mp4
+            Webcam: enter 0 (or 1, 2…) | RTSP: rtsp://user:pass@ip/stream | Video file: create the camera, open it and press Upload Video
           </p>
+          {createMutation.isError && <p role="alert" className="text-xs text-nv-red mt-2">{errorText(createMutation.error)}</p>}
           <div className="flex gap-2 mt-3">
             <button
               onClick={() => createMutation.mutate(form)}
@@ -78,6 +80,8 @@ export default function CamerasPage() {
           </div>
         </div>
       )}
+
+      {startMutation.isError && <p role="alert" className="nv-card p-3 text-xs text-nv-red">{errorText(startMutation.error)}</p>}
 
       {/* Camera grid */}
       {isLoading ? (

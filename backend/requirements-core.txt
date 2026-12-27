@@ -1,0 +1,14 @@
+# Everything except the AI models. The tests need only this file.
+aiosqlite>=0.20,<1
+fastapi>=0.115,<1
+filterpy>=1.4.5,<2
+httpx>=0.27,<1
+loguru>=0.7,<1
+numpy>=1.26,<3
+opencv-python-headless>=4.10,<6
+psutil>=6,<8
+pydantic-settings>=2.4,<3
+python-multipart>=0.0.18
+scipy>=1.13,<2
+sqlalchemy[asyncio]>=2.0.31,<3
+uvicorn[standard]>=0.30,<1

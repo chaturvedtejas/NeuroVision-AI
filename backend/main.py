@@ -2,16 +2,21 @@
 NeuroVision AI — FastAPI Application Entry Point
 """
 from __future__ import annotations
+
 import time
 from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from loguru import logger
+
+from api.websockets.events_ws import event_broadcaster
 from config.settings import settings
-from db.models import init_db
 from core.streaming.manager import stream_manager
+from db.models import init_db
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -20,27 +25,22 @@ async def lifespan(app: FastAPI):
     await init_db()
     logger.info("✅ Database ready")
     try:
-        import redis.asyncio as aioredis
-        app.state.redis = aioredis.from_url(settings.redis.url, encoding="utf-8", decode_responses=True)
-        await app.state.redis.ping()
-        logger.info("✅ Redis connected")
-    except Exception as e:
-        logger.warning(f"Redis unavailable: {e}")
-        app.state.redis = None
-    try:
         await stream_manager.initialize()
+        from services import recorder
+        stream_manager.get_alert_engine().register_handler(recorder.save_alert)
+        stream_manager.add_result_callback(recorder.save_crowd)
         logger.info("✅ AI pipeline ready")
     except Exception as e:
         logger.error(f"AI pipeline init failed: {e}")
     logger.info("🚀 NeuroVision AI is ready")
+    event_broadcaster.ensure_background_tasks()
     yield
-    if hasattr(app.state, 'redis') and app.state.redis:
-        await app.state.redis.close()
+    await stream_manager.shutdown()
 
 def create_app() -> FastAPI:
     app = FastAPI(
         title="NeuroVision AI",
-        description="Real-Time Predictive Surveillance & Behavior Understanding System",
+        description="Video analytics for cameras and uploaded videos",
         version=settings.app_version,
         docs_url="/api/docs",
         redoc_url="/api/redoc",
@@ -48,11 +48,11 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins,
-        allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+        allow_methods=["*"], allow_headers=["*"])
     app.add_middleware(GZipMiddleware, minimum_size=1000)
 
-    from api.routes import cameras, incidents, alerts, analytics, system, zones
-    from api.websockets import stream_ws, events_ws
+    from api.routes import alerts, analytics, cameras, incidents, system, zones
+    from api.websockets import events_ws, stream_ws
     pfx = "/api/v1"
     app.include_router(cameras.router,   prefix=f"{pfx}/cameras",   tags=["Cameras"])
     app.include_router(zones.router,     prefix=f"{pfx}/zones",     tags=["Zones"])
@@ -83,4 +83,4 @@ app = create_app()
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=settings.debug, workers=1, loop="uvloop")
+    uvicorn.run("main:app", host="127.0.0.1", port=8000)

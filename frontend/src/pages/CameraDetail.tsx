@@ -14,7 +14,6 @@ export default function CameraDetailPage() {
   const { id } = useParams<{ id: string }>()
   const qc = useQueryClient()
   const frameData = useNVStore((s) => s.frameData[id!])
-  const [isStreaming, setIsStreaming] = useState(false)
   const [activeTab, setActiveTab] = useState<'detections' | 'tracks' | 'actions' | 'crowd'>('detections')
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -22,25 +21,28 @@ export default function CameraDetailPage() {
     queryKey: ['camera', id],
     queryFn: () => camerasApi.get(id!),
     enabled: !!id,
+    refetchInterval: 3000,
   })
+  const isStreaming = camera?.status === 'online'
 
   // Connect WebSocket stream when streaming is active
   useCameraStream(isStreaming && id ? id : null)
 
   const startMutation = useMutation({
     mutationFn: () => camerasApi.start(id!),
-    onSuccess: () => { setIsStreaming(true); qc.invalidateQueries({ queryKey: ['camera', id] }) },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['camera', id] }) },
   })
 
   const stopMutation = useMutation({
     mutationFn: () => camerasApi.stop(id!),
-    onSuccess: () => { setIsStreaming(false); qc.invalidateQueries({ queryKey: ['camera', id] }) },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['camera', id] }) },
   })
 
   const uploadMutation = useMutation({
     mutationFn: (file: File) => camerasApi.uploadVideo(id!, file),
-    onSuccess: () => alert('Video uploaded! Start stream to analyze.'),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['camera', id] }),
   })
+  const problem = [startMutation, stopMutation, uploadMutation].find((m) => m.isError)?.error as any
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -119,6 +121,13 @@ export default function CameraDetailPage() {
           )}
         </div>
       </div>
+
+      {(problem || camera.error) && (
+        <p role="alert" className="nv-card p-3 text-xs text-nv-red">{problem?.response?.data?.detail || problem?.message || camera.error}</p>
+      )}
+      {uploadMutation.isSuccess && !isStreaming && (
+        <p role="status" className="nv-card p-3 text-xs text-nv-accent">Video uploaded. Press Start Stream to analyze it.</p>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Video feed */}

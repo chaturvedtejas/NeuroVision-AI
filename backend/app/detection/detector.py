@@ -5,13 +5,13 @@ with GPU acceleration and batch processing
 """
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
-import torch
 from loguru import logger
 
 from config.settings import settings
@@ -121,16 +121,12 @@ class YOLODetector:
         self,
         model_path: Optional[str] = None,
         device: Optional[str] = None,
-        confidence: Optional[float] = None,
-        iou: Optional[float] = None,
         classes: Optional[List[int]] = None,
         half: Optional[bool] = None,
     ):
         self.device = device or settings.ai.device
-        self.confidence = confidence or settings.ai.confidence_threshold
-        self.iou = iou or settings.ai.iou_threshold
         self.classes = classes or list(SURVEILLANCE_CLASSES)
-        self.half = half if half is not None else settings.ai.half_precision
+        self.half = (half if half is not None else settings.ai.half_precision) and self.device == "cuda"
         self._model = None
         self._model_path = model_path or str(settings.ai.models_dir / settings.ai.yolo_model)
         self._frame_count = 0
@@ -143,14 +139,6 @@ class YOLODetector:
 
             logger.info(f"Loading YOLO model from {self._model_path} on {self.device}")
             self._model = YOLO(self._model_path)
-
-            # Warm up
-            if self.device == "cuda" and torch.cuda.is_available():
-                dummy = torch.zeros(1, 3, 640, 640).to(self.device)
-                if self.half:
-                    dummy = dummy.half()
-                logger.info(f"GPU: {torch.cuda.get_device_name(0)}")
-                logger.info(f"VRAM: {torch.cuda.get_device_properties(0).total_memory / 1e9:.1f} GB")
 
             logger.info(f"✅ YOLO model loaded | device={self.device} | half={self.half}")
         except Exception as e:
@@ -175,11 +163,11 @@ class YOLODetector:
 
         results = self._model(
             frame,
-            conf=self.confidence,
-            iou=self.iou,
+            conf=settings.ai.confidence_threshold,
+            iou=settings.ai.iou_threshold,
             classes=self.classes,
             device=self.device,
-            half=self.half,
+            **({"half": True} if self.half else {}),
             verbose=False,
             stream=False,
         )
@@ -226,50 +214,6 @@ class YOLODetector:
             fps=avg_fps,
         )
 
-    def detect_batch(self, frames: List[np.ndarray]) -> List[List[BoundingBox]]:
-        """Batch inference for multiple frames."""
-        if not frames:
-            return []
-
-        t0 = time.perf_counter()
-        results = self._model(
-            frames,
-            conf=self.confidence,
-            iou=self.iou,
-            classes=self.classes,
-            device=self.device,
-            half=self.half,
-            verbose=False,
-            stream=False,
-        )
-        inference_ms = (time.perf_counter() - t0) * 1000
-        logger.debug(f"Batch inference: {len(frames)} frames in {inference_ms:.1f}ms")
-
-        all_detections = []
-        for fi, result in enumerate(results):
-            h, w = frames[fi].shape[:2]
-            frame_dets = []
-
-            if result.boxes is not None:
-                boxes = result.boxes.xyxy.cpu().numpy()
-                confs = result.boxes.conf.cpu().numpy()
-                cls_ids = result.boxes.cls.cpu().numpy().astype(int)
-
-                for i in range(len(boxes)):
-                    x1, y1, x2, y2 = boxes[i]
-                    frame_dets.append(BoundingBox(
-                        x1=float(x1) / w,
-                        y1=float(y1) / h,
-                        x2=float(x2) / w,
-                        y2=float(y2) / h,
-                        confidence=float(confs[i]),
-                        class_id=int(cls_ids[i]),
-                        class_name=COCO_CLASSES.get(int(cls_ids[i]), f"class_{int(cls_ids[i])}"),
-                    ))
-            all_detections.append(frame_dets)
-
-        return all_detections
-
     @property
     def avg_inference_ms(self) -> float:
         if self._frame_count == 0:
@@ -289,7 +233,7 @@ class ObjectDetectionService:
 
     def __init__(self):
         self._detector: Optional[YOLODetector] = None
-        self._pose_detector: Optional["PoseDetector"] = None  # Lazy import
+        self._lock = asyncio.Lock()
         self.is_ready = False
 
     async def initialize(self) -> None:
@@ -309,7 +253,8 @@ class ObjectDetectionService:
         """Process a single frame through detection pipeline."""
         if not self.is_ready:
             raise RuntimeError("Detection service not initialized")
-        return self._detector.detect(frame, camera_id, frame_number)
+        async with self._lock:  # the model handles one frame at a time
+            return await asyncio.to_thread(self._detector.detect, frame, camera_id, frame_number)
 
     def draw_detections(
         self,

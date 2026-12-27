@@ -1,391 +1,72 @@
-# NeuroVision AI 🧠👁️
-### Real-Time Predictive Surveillance & Behavior Understanding System
+# NeuroVision AI
 
-> **Production-grade AI surveillance platform** with real-time object detection, multi-object tracking, pose estimation, action recognition, trajectory prediction, crowd analytics, anomaly detection, and a futuristic React dashboard.
+Watches a webcam, a network camera or an uploaded video. It finds and follows people, describes what they do, and saves an incident when something needs attention.
 
----
+![Live camera view with tracked people](docs/camera.png)
 
-## ✨ Features
+## What it does
 
-| Module | Description | Tech |
-|--------|-------------|------|
-| 🎯 **Object Detection** | Real-time multi-class detection (persons, bags, vehicles) | YOLOv8/v11 |
-| 🔢 **Multi-Object Tracking** | Persistent IDs via Kalman filter + Hungarian algorithm | SORT + ByteTrack |
-| 🦴 **Pose Estimation** | 17-keypoint COCO skeleton per person | YOLO-Pose |
-| 🥊 **Action Recognition** | Fighting, falling, running, loitering, suspicious movement | Rule-based + ML |
-| 📈 **Trajectory Prediction** | LSTM-based path prediction (15+ frames ahead) | PyTorch LSTM |
-| 👥 **Crowd Analytics** | Density maps, heatmaps, flow vectors, congestion scoring | Gaussian kernels |
-| 🚨 **Anomaly Detection** | Statistical + autoencoder-based unsupervised detection | PyOD + custom |
-| 📋 **AI Incident Reports** | Auto-generated natural language incident summaries | Template + LLM-ready |
-| ⚡ **Smart Alerts** | Zone intrusion, abandoned objects, crowd congestion | Rule engine |
-| 🖥️ **Live Dashboard** | Futuristic React UI with WebSocket streaming | React + Recharts |
+| Part | How it works |
+|---|---|
+| Detection | YOLO11: people, vehicles, backpacks, handbags and suitcases |
+| Tracking | Kalman filter and Hungarian matching (SORT), so each person and bag keeps a number |
+| Pose | YOLO11-pose, 17 body points, on every third frame |
+| Actions | Rules on speed, body size and pose: walking, running, fallen, fighting, loitering |
+| Next position | Continues the recent path for 15 frames |
+| Alerts | Restricted zones, abandoned bags, unusual speed, crowding, falls and fights |
+| Dashboard | Live video, incident list, charts and settings in React |
 
----
+![Dashboard](docs/dashboard.png)
 
-## 🏗️ Architecture
+## Run it
 
-```
-┌─────────────────────────────────────────────────────────┐
-│                     NGINX Reverse Proxy                   │
-│               Port 80/443 → :8000 / :3000               │
-└──────────────────┬──────────────────┬────────────────────┘
-                   │                  │
-        ┌──────────▼──────┐  ┌───────▼──────────┐
-        │  FastAPI Backend │  │  React Frontend   │
-        │   (uvicorn)      │  │  (Vite + TS)      │
-        │   Port 8000      │  │  Port 3000         │
-        └──────────┬───────┘  └──────────────────┘
-                   │
-        ┌──────────▼─────────────────────────────┐
-        │           AI Processing Pipeline         │
-        │                                          │
-        │  Camera Streams (RTSP / Webcam / File)  │
-        │        ↓                                 │
-        │  YOLOv8 Detection (CUDA/ONNX/CPU)       │
-        │        ↓                                 │
-        │  SORT Multi-Object Tracking              │
-        │        ↓                                 │
-        │  YOLO-Pose Skeleton Estimation           │
-        │        ↓                                 │
-        │  Action Recognition (Rules + LSTM)       │
-        │        ↓                                 │
-        │  LSTM Trajectory Prediction              │
-        │        ↓                                 │
-        │  Crowd Analytics + Heatmaps              │
-        │        ↓                                 │
-        │  Statistical Anomaly Detection           │
-        │        ↓                                 │
-        │  Smart Alert Engine → WebSocket Push    │
-        └──────────┬─────────────────────────────┘
-                   │
-        ┌──────────▼──────────────────┐
-        │  PostgreSQL  │  Redis Cache  │
-        └─────────────────────────────┘
-```
-
----
-
-## 🚀 Quick Start
-
-### Prerequisites
-- Python 3.11+
-- Node.js 20+
-- Docker & Docker Compose
-- NVIDIA GPU + CUDA 12.x *(optional but recommended)*
-
-### 1. Clone & Setup
-
-```bash
-git clone https://github.com/your-org/neurovision-ai.git
-cd neurovision-ai
-
-# Copy environment config
-cp .env.example .env
-# Edit .env with your values (database passwords, etc.)
-```
-
-### 2. Download AI Models
+You need Python 3.10+ and Node 20+. No database setup is needed.
 
 ```bash
 cd backend
-pip install ultralytics
-python ../scripts/download/download_models.py
-```
-
-### 3A. Docker (Recommended)
-
-```bash
-# Start all services
-docker-compose up -d
-
-# View logs
-docker-compose logs -f backend
-
-# Access dashboard
-open http://localhost:80
-```
-
-### 3B. Manual Development Setup
-
-**Backend:**
-```bash
-cd backend
-python -m venv venv
-source venv/bin/activate          # Windows: venv\Scripts\activate
 pip install -r requirements.txt
-
-# Start PostgreSQL and Redis first
-docker-compose up -d postgres redis
-
-# Initialize DB and run server
-python main.py
-# API docs: http://localhost:8000/api/docs
+cp ../.env.example .env
+uvicorn main:app --port 8000        # downloads the two YOLO models the first time
 ```
 
-**Frontend:**
 ```bash
 cd frontend
 npm install
-npm run dev
-# Dashboard: http://localhost:3000
+npm run dev                         # http://localhost:3000
 ```
 
----
+Then add a camera. Use `0` for your webcam or an `rtsp://` address, or open the camera and press **Upload Video**.
 
-## 📁 Project Structure
+With Docker and PostgreSQL: create a `.env` file with `DB_PASSWORD=...`, then run `docker compose up --build`.
 
-```
-neurovision-ai/
-├── backend/
-│   ├── main.py                      # FastAPI application entry
-│   ├── requirements.txt
-│   ├── Dockerfile
-│   ├── config/
-│   │   └── settings.py              # All configuration (pydantic-settings)
-│   ├── db/
-│   │   ├── models.py                # SQLAlchemy ORM models
-│   │   └── repositories/            # Data access layer
-│   ├── app/
-│   │   ├── detection/
-│   │   │   └── detector.py          # YOLOv8 object detection
-│   │   ├── tracking/
-│   │   │   └── tracker.py           # SORT + Kalman multi-object tracking
-│   │   ├── pose/
-│   │   │   └── estimator.py         # YOLO-Pose skeleton estimation
-│   │   ├── action/
-│   │   │   └── recognizer.py        # Action recognition (fight, fall, loiter…)
-│   │   ├── trajectory/
-│   │   │   └── predictor.py         # LSTM trajectory prediction
-│   │   ├── crowd/
-│   │   │   └── analytics.py         # Density maps, heatmaps, flow analysis
-│   │   ├── anomaly/
-│   │   │   └── detector.py          # Statistical + zone + abandoned object
-│   │   ├── alerts/
-│   │   │   └── engine.py            # Smart alert engine + incident reports
-│   │   └── reporting/
-│   ├── core/
-│   │   └── streaming/
-│   │       └── manager.py           # Camera stream orchestrator
-│   └── api/
-│       ├── routes/
-│       │   ├── cameras.py           # Camera CRUD + stream control
-│       │   ├── incidents.py         # Incident management
-│       │   ├── alerts.py
-│       │   ├── analytics.py         # Historical analytics
-│       │   ├── zones.py             # Restricted zone management
-│       │   └── system.py            # System status
-│       └── websockets/
-│           ├── stream_ws.py         # Per-camera live frame WebSocket
-│           └── events_ws.py         # Global alerts/metrics WebSocket
-│
-├── frontend/
-│   ├── src/
-│   │   ├── App.tsx
-│   │   ├── main.tsx
-│   │   ├── store/index.ts           # Zustand global state
-│   │   ├── hooks/
-│   │   │   └── useWebSocket.ts      # WebSocket hooks
-│   │   ├── services/
-│   │   │   └── api.ts               # Axios API client
-│   │   ├── pages/
-│   │   │   ├── Dashboard.tsx        # Command center overview
-│   │   │   ├── Cameras.tsx          # Camera management grid
-│   │   │   ├── CameraDetail.tsx     # Live feed + analytics
-│   │   │   ├── Incidents.tsx        # Incident log table
-│   │   │   ├── Analytics.tsx        # Charts + heatmaps
-│   │   │   └── Settings.tsx         # Configuration panel
-│   │   └── components/
-│   │       ├── dashboard/           # Layout, Sidebar, TopBar
-│   │       └── alerts/              # AlertToaster
-│   └── Dockerfile
-│
-├── docker/
-│   ├── nginx/nginx.conf
-│   ├── postgres/init.sql
-│   └── redis/redis.conf
-├── scripts/
-│   └── download/download_models.py
-├── docker-compose.yml
-└── .env.example
-```
+## Add a restricted zone
 
----
-
-## 🔌 API Reference
-
-### REST Endpoints
-
-| Method | Path | Description |
-|--------|------|-------------|
-| `GET` | `/health` | System health check |
-| `GET` | `/api/v1/cameras` | List all cameras |
-| `POST` | `/api/v1/cameras` | Create camera |
-| `POST` | `/api/v1/cameras/{id}/start` | Start AI stream |
-| `POST` | `/api/v1/cameras/{id}/stop` | Stop stream |
-| `POST` | `/api/v1/cameras/{id}/upload-video` | Upload video file |
-| `GET` | `/api/v1/cameras/{id}/heatmap` | Get crowd heatmap |
-| `GET` | `/api/v1/incidents` | List incidents (filterable) |
-| `POST` | `/api/v1/incidents/{id}/acknowledge` | Acknowledge incident |
-| `GET` | `/api/v1/alerts` | List alerts |
-| `GET` | `/api/v1/analytics/crowd/{camera_id}` | Crowd timeline |
-| `GET` | `/api/v1/analytics/live/summary` | Live dashboard summary |
-| `GET` | `/api/v1/system/status` | System + GPU metrics |
-| `POST` | `/api/v1/zones` | Create restricted zone |
-
-Interactive docs: **http://localhost:8000/api/docs**
-
-### WebSocket Endpoints
-
-| Path | Direction | Description |
-|------|-----------|-------------|
-| `ws://host/ws/stream/{camera_id}` | Server → Client | Annotated frames + detections |
-| `ws://host/ws/events` | Server → Client | Global alerts + system metrics |
-
----
-
-## ⚙️ Configuration
-
-All settings are configured via environment variables (see `.env.example`):
+Points go from 0 to 1 across the picture. There is no drawing tool yet, so use the API:
 
 ```bash
-# Key settings
-AI_DEVICE=cuda              # cuda or cpu
-YOLO_MODEL=yolov8n.pt      # nano (fast) or yolov8s.pt (accurate)
-CONF_THRESHOLD=0.45         # Detection confidence (0-1)
-TARGET_FPS=25               # Processing rate
-MAX_CAMERAS=16              # Concurrent camera limit
-LOITER_TIME=60              # Seconds for loitering alert
-ABANDONED_TIME=30           # Seconds for abandoned object alert
+curl -X POST localhost:8000/api/v1/zones -H "Content-Type: application/json" \
+  -d '{"camera_id": "YOUR_CAMERA_ID", "name": "Vault", "polygon": [[0.3,0.3],[0.7,0.3],[0.7,0.9],[0.3,0.9]]}'
 ```
 
----
+## API
 
-## 🔧 Performance Optimization
+The full list is at `http://localhost:8000/api/docs`. The main parts are `/api/v1/cameras`, `/zones`, `/incidents`, `/alerts`, `/analytics` and `/system`. Live frames come over `/ws/stream/{camera_id}`, and alerts over `/ws/events`.
 
-### GPU Mode (Recommended)
-```bash
-AI_DEVICE=cuda
-AI_HALF_PRECISION=true      # FP16 — 2x faster, minimal accuracy loss
-```
-
-### CPU Mode
-```bash
-AI_DEVICE=cpu
-AI_HALF_PRECISION=false
-TARGET_FPS=10               # Reduce for CPU
-```
-
-### Model Size Trade-off
-
-| Model | Speed | Accuracy | VRAM |
-|-------|-------|----------|------|
-| `yolov8n.pt` | ~120 FPS (GPU) | Good | ~1 GB |
-| `yolov8s.pt` | ~80 FPS (GPU)  | Better | ~2 GB |
-| `yolov8m.pt` | ~50 FPS (GPU)  | Best | ~4 GB |
-
-### Multi-camera Scaling
-- Each camera runs in a dedicated async task
-- Frame processing is decoupled from capture via thread-safe queues
-- Recommended: 1 GPU per 4–8 HD cameras at 25 FPS
-
----
-
-## 🛡️ Supported Stream Types
-
-| Type | Format | Example |
-|------|--------|---------|
-| Webcam | Integer index | `0`, `1`, `2` |
-| RTSP IP Camera | RTSP URL | `rtsp://admin:pass@192.168.1.100/stream` |
-| Video File | File path | `/data/uploads/video.mp4` |
-| HTTP Stream | HTTP URL | `http://example.com/stream.mjpg` |
-
----
-
-## 🔬 Action Recognition Reference
-
-| Action | Detection Method | Severity |
-|--------|-----------------|----------|
-| **Fighting** | Proximity + high speed variance of 2+ persons | 🔴 Critical |
-| **Fallen** | Bounding box aspect ratio + pose geometry | 🔴 Critical |
-| **Falling** | Rapid height ratio change + velocity spike | 🔴 High |
-| **Loitering** | Low displacement > threshold time | 🟡 Medium |
-| **Running** | Speed above walking threshold | 🟡 Medium |
-| **Suspicious** | High speed variance / erratic movement | 🟡 Medium |
-| **Intrusion** | Point-in-polygon zone check | 🔴 High |
-| **Abandoned Object** | Object unattended > time threshold | 🔴 High |
-| **Crowd Congestion** | Person count / density > threshold | 🔴 High |
-
----
-
-## 📊 Database Schema (Key Tables)
-
-```
-cameras          — registered camera sources
-zones            — restricted/monitoring polygons per camera
-tracked_objects  — persistent tracking history + trajectories
-detections       — per-frame detection records
-incidents        — security incidents with AI summaries
-alerts           — dispatched notifications
-crowd_analytics  — crowd density time-series
-system_metrics   — CPU/GPU/FPS monitoring history
-```
-
----
-
-## 🐳 Production Deployment
-
-### Enable GPU in Docker
-
-Uncomment in `docker-compose.yml`:
-```yaml
-deploy:
-  resources:
-    reservations:
-      devices:
-        - driver: nvidia
-          count: 1
-          capabilities: [gpu]
-```
-
-Requires `nvidia-container-toolkit` installed on host.
-
-### Scale Horizontally
-
-For large deployments, separate services:
-```bash
-# Run AI workers on GPU machines
-docker-compose up backend
-
-# Run frontend + nginx separately
-docker-compose up frontend nginx
-```
-
----
-
-## 🧪 Development
+## Tests
 
 ```bash
-# Backend with hot reload
-cd backend && uvicorn main:app --reload --port 8000
-
-# Frontend with HMR
-cd frontend && npm run dev
-
-# Type checking
-cd frontend && npx tsc --noEmit
-
-# API testing (Swagger)
-open http://localhost:8000/api/docs
+cd backend
+pip install -r requirements-dev.txt
+pytest                              # no AI models needed
 ```
 
----
+The tests use a stand-in for YOLO. The app was also run with the real models on a video: about 19 frames per second on a 4-core CPU for one camera.
 
-## 📄 License
+## Limits
 
-MIT License — Copyright © 2024 NeuroVision AI
-
----
-
-*Built with ❤️ using PyTorch, FastAPI, React, and cutting-edge computer vision*
-"# NeuroVision-AI" 
-"# NeuroVision-AI" 
+- **There is no login.** Keep it on your own computer or behind a proxy that has one.
+- Actions come from hand-written rules. Their accuracy has not been measured, so do not rely on them for safety.
+- A moving camera makes everyone look like they are moving.
+- Track numbers are per camera. The same person on two cameras gets two numbers.
+- The Docker setup and live RTSP cameras have not been tested.
+- YOLO11 from Ultralytics has the AGPL-3.0 license. Check it before commercial use.

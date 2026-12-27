@@ -5,12 +5,11 @@ Real-time crowd density estimation, heatmaps, and flow analysis
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
-from loguru import logger
 
 from app.tracking.tracker import TrackState
 
@@ -228,7 +227,6 @@ class CrowdAnalyticsService:
         timestamp: float,
     ) -> CrowdMetrics:
         """Analyze crowd metrics for current frame."""
-        import time
 
         persons = [t for t in tracks if t.class_name == "person"]
         positions = [t.bbox.center for t in persons]

@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Outlet } from 'react-router-dom'
 import Sidebar from './Sidebar'
 import TopBar from './TopBar'
@@ -13,12 +14,8 @@ export default function Layout() {
 
   const setCameras = useNVStore((s) => s.setCameras)
 
-  // Initial camera fetch
-  useEffect(() => {
-    camerasApi.list()
-      .then((cameras) => setCameras(cameras))
-      .catch(console.error)
-  }, [])
+  const { data: cameras } = useQuery({ queryKey: ['cameras'], queryFn: camerasApi.list, refetchInterval: 5000 })
+  useEffect(() => { if (cameras) setCameras(cameras) }, [cameras])
 
   return (
     <div className="flex h-screen bg-nv-bg overflow-hidden grid-bg">

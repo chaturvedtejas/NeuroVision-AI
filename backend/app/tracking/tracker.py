@@ -1,7 +1,7 @@
 """
 NeuroVision AI - Multi-Object Tracking
-ByteTrack-inspired tracker with Kalman filter + Hungarian algorithm
-Supports persistent track IDs and cross-frame re-identification
+SORT tracker with Kalman filter + Hungarian algorithm
+Track IDs are unique within one camera
 """
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ from scipy.optimize import linear_sum_assignment
 from app.detection.detector import BoundingBox, DetectionFrame
 from config.settings import settings
 
-
 # ─── Kalman Filter ────────────────────────────────────────────────────────────
 
 class KalmanBoxTracker:
@@ -26,9 +25,7 @@ class KalmanBoxTracker:
     State: [x, y, s, r, dx, dy, ds] where x,y=center, s=scale, r=aspect ratio
     """
 
-    count = 0
-
-    def __init__(self, bbox: BoundingBox):
+    def __init__(self, bbox: BoundingBox, track_id: int):
         from filterpy.kalman import KalmanFilter
 
         self.kf = KalmanFilter(dim_x=7, dim_z=4)
@@ -65,8 +62,7 @@ class KalmanBoxTracker:
         r = w / float(h) if h > 0 else 1.0
         self.kf.x[:4] = np.array([[cx], [cy], [s], [r]], dtype=np.float32)
 
-        KalmanBoxTracker.count += 1
-        self.id = KalmanBoxTracker.count
+        self.id = track_id
         self.hits = 0
         self.hit_streak = 0
         self.age = 0
@@ -106,7 +102,7 @@ class KalmanBoxTracker:
 
     def _get_state(self) -> np.ndarray:
         """Convert internal state to [x1, y1, x2, y2]."""
-        cx, cy, s, r = float(self.kf.x[0]), float(self.kf.x[1]), float(self.kf.x[2]), float(self.kf.x[3])
+        cx, cy, s, r = (float(v) for v in self.kf.x[:4, 0])
         if s < 0:
             s = 0
         w = np.sqrt(max(s * abs(r), 0))
@@ -157,12 +153,15 @@ def associate_detections(
     detections: np.ndarray,
     trackers: np.ndarray,
     iou_threshold: float = 0.3,
+    same_class: Optional[np.ndarray] = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Hungarian algorithm-based detection-tracker association."""
     if trackers.shape[0] == 0:
         return np.empty((0, 2), dtype=int), np.arange(len(detections)), np.empty(0, dtype=int)
 
     iou_matrix = iou_batch(detections, trackers)
+    if same_class is not None:
+        iou_matrix = iou_matrix * same_class  # a bag must never take over a person's track
 
     if min(iou_matrix.shape) > 0:
         matched_indices = linear_sum_assignment(-iou_matrix)
@@ -215,7 +214,7 @@ class SORTTracker:
         self.iou_threshold = iou_threshold
         self.trackers: List[KalmanBoxTracker] = []
         self.frame_count = 0
-        KalmanBoxTracker.count = 0  # Reset global counter
+        self._next_id = 1
 
     def update(self, detections: List[BoundingBox]) -> List[BoundingBox]:
         """
@@ -243,7 +242,9 @@ class SORTTracker:
             dets_arr = np.empty((0, 4))
 
         matched, unmatched_dets, unmatched_trks = associate_detections(
-            dets_arr, trks, self.iou_threshold
+            dets_arr, trks, self.iou_threshold,
+            np.array([[d.class_name == t.class_name for t in self.trackers] for d in detections], dtype=bool)
+            .reshape(len(detections), len(self.trackers)),
         )
 
         # Update matched trackers
@@ -252,7 +253,8 @@ class SORTTracker:
 
         # Create new trackers for unmatched detections
         for i in unmatched_dets:
-            self.trackers.append(KalmanBoxTracker(detections[i]))
+            self.trackers.append(KalmanBoxTracker(detections[i], self._next_id))
+            self._next_id += 1
 
         # Return active tracks
         results = []
@@ -284,7 +286,7 @@ class SORTTracker:
     def reset(self) -> None:
         self.trackers = []
         self.frame_count = 0
-        KalmanBoxTracker.count = 0
+        self._next_id = 1
 
 
 # ─── Multi-Camera Tracking Manager ────────────────────────────────────────────
@@ -306,14 +308,11 @@ class TrackState:
 class MultiCameraTracker:
     """
     Manages trackers for multiple camera streams simultaneously.
-    Supports cross-camera re-identification.
     """
 
     def __init__(self):
         self._trackers: Dict[str, SORTTracker] = {}
         self._track_states: Dict[str, Dict[int, TrackState]] = defaultdict(dict)
-        self._global_track_map: Dict[Tuple[str, int], int] = {}  # (camera, local_id) -> global_id
-        self._global_counter = 0
 
     def get_tracker(self, camera_id: str) -> SORTTracker:
         """Get or create tracker for a camera."""
@@ -333,17 +332,14 @@ class MultiCameraTracker:
     ) -> List[BoundingBox]:
         """Update tracking for a camera frame."""
         tracker = self.get_tracker(camera_id)
-        persons = [d for d in detection_frame.detections if d.class_name == "person"]
-        all_objects = detection_frame.detections
-
-        tracked = tracker.update(persons)
+        # Bags need track IDs too, or they could never be reported as abandoned.
+        tracked = tracker.update(detection_frame.detections)
         trajectories = tracker.get_trajectories()
 
         # Update track states
         for bbox in tracked:
             if bbox.track_id is None:
                 continue
-            key = (camera_id, bbox.track_id)
             traj = trajectories.get(bbox.track_id, [bbox.center])
 
             self._track_states[camera_id][bbox.track_id] = TrackState(
@@ -361,9 +357,11 @@ class MultiCameraTracker:
                 last_seen=time.time(),
             )
 
-        # Add non-person detections back (untracked)
-        non_persons = [d for d in all_objects if d.class_name != "person"]
-        return tracked + non_persons
+        cutoff = time.time() - 2.0
+        states = self._track_states[camera_id]
+        for track_id in [i for i, state in states.items() if state.last_seen < cutoff]:
+            del states[track_id]
+        return tracked
 
     def get_active_tracks(self, camera_id: str) -> List[TrackState]:
         """Get currently active tracks for a camera."""

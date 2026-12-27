@@ -4,7 +4,6 @@ Pushes annotated frames + analytics to connected clients in real time
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import time
 from typing import Dict, Set
@@ -102,12 +101,10 @@ async def stream_endpoint(camera_id: str, websocket: WebSocket):
     try:
         while True:
             try:
-                data = await asyncio.wait_for(websocket.receive_json(), timeout=0.05)
+                data = await websocket.receive_json()
                 action = data.get("action")
                 if action == "ping":
                     await websocket.send_json({"type": "pong", "timestamp": time.time()})
-            except asyncio.TimeoutError:
-                pass
             except Exception:
                 break
     except WebSocketDisconnect:

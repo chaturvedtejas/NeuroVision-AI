@@ -6,22 +6,43 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import datetime
-from typing import Any, Dict, List, Optional
+from datetime import datetime, timezone
+from typing import Dict, List, Optional
 
 from sqlalchemy import (
-    JSON, Boolean, Column, DateTime, Enum, Float, ForeignKey,
-    Integer, String, Text, UniqueConstraint, Index, func
+    JSON,
+    Boolean,
+    DateTime,
+    Enum,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+    event,
+    func,
 )
-from sqlalchemy.dialects.postgresql import UUID, JSONB, ARRAY
-from sqlalchemy.ext.asyncio import AsyncAttrs, create_async_engine, async_sessionmaker
-from sqlalchemy.orm import DeclarativeBase, relationship, Mapped, mapped_column
+from sqlalchemy.ext.asyncio import AsyncAttrs, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from config.settings import settings
 
 
 class Base(AsyncAttrs, DeclarativeBase):
     pass
+
+
+def utcnow() -> datetime:
+    """Current UTC time without a time zone, the way it is stored."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def iso(value: datetime) -> str:
+    """Stored times are UTC. The Z tells the browser so."""
+    return value.isoformat() + "Z"
 
 
 # ─── Enums ────────────────────────────────────────────────────────────────────
@@ -74,7 +95,7 @@ class ZoneType(str, enum.Enum):
 class Camera(Base):
     __tablename__ = "cameras"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid.uuid4()))
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=lambda: str(uuid.uuid4()))
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     location: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
@@ -90,7 +111,7 @@ class Camera(Base):
 
     # PTZ
     is_ptz: Mapped[bool] = mapped_column(Boolean, default=False)
-    ptz_config: Mapped[Optional[Dict]] = mapped_column(JSONB, nullable=True)
+    ptz_config: Mapped[Optional[Dict]] = mapped_column(JSON, nullable=True)
 
     # Analytics settings
     detection_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -99,15 +120,15 @@ class Camera(Base):
     recording_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
 
     # Metadata
-    metadata_: Mapped[Optional[Dict]] = mapped_column("metadata", JSONB, nullable=True)
+    metadata_: Mapped[Optional[Dict]] = mapped_column("metadata", JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
     last_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
     # Relationships
     zones: Mapped[List["Zone"]] = relationship("Zone", back_populates="camera", cascade="all, delete-orphan")
-    incidents: Mapped[List["Incident"]] = relationship("Incident", back_populates="camera")
-    detections: Mapped[List["Detection"]] = relationship("Detection", back_populates="camera")
+    incidents: Mapped[List["Incident"]] = relationship("Incident", back_populates="camera", passive_deletes="all")
+    detections: Mapped[List["Detection"]] = relationship("Detection", back_populates="camera", passive_deletes="all")
 
     __table_args__ = (
         Index("ix_cameras_status", "status"),
@@ -118,21 +139,21 @@ class Camera(Base):
 class Zone(Base):
     __tablename__ = "zones"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid.uuid4()))
-    camera_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("cameras.id", ondelete="CASCADE"))
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=lambda: str(uuid.uuid4()))
+    camera_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("cameras.id", ondelete="CASCADE"))
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     zone_type: Mapped[ZoneType] = mapped_column(Enum(ZoneType), default=ZoneType.MONITORING)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
     # Polygon coordinates [[x1,y1],[x2,y2],...]  (normalized 0-1)
-    polygon: Mapped[List] = mapped_column(JSONB, nullable=False)
+    polygon: Mapped[List] = mapped_column(JSON, nullable=False)
     color: Mapped[str] = mapped_column(String(7), default="#FF0000")
 
     # Alert settings
     alert_on_entry: Mapped[bool] = mapped_column(Boolean, default=True)
     alert_on_exit: Mapped[bool] = mapped_column(Boolean, default=False)
     max_persons: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    alert_schedule: Mapped[Optional[Dict]] = mapped_column(JSONB, nullable=True)
+    alert_schedule: Mapped[Optional[Dict]] = mapped_column(JSON, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
@@ -148,18 +169,18 @@ class Zone(Base):
 class TrackedObject(Base):
     __tablename__ = "tracked_objects"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid.uuid4()))
-    camera_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("cameras.id"))
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=lambda: str(uuid.uuid4()))
+    camera_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("cameras.id", ondelete="CASCADE"))
     track_id: Mapped[int] = mapped_column(Integer, nullable=False)
     object_class: Mapped[str] = mapped_column(String(50), nullable=False)
     confidence: Mapped[float] = mapped_column(Float, nullable=False)
 
     # Trajectory as list of {frame, x, y, w, h, timestamp}
-    trajectory: Mapped[List] = mapped_column(JSONB, default=list)
-    predicted_trajectory: Mapped[Optional[List]] = mapped_column(JSONB, nullable=True)
+    trajectory: Mapped[List] = mapped_column(JSON, default=list)
+    predicted_trajectory: Mapped[Optional[List]] = mapped_column(JSON, nullable=True)
 
     # Re-ID
-    reid_feature: Mapped[Optional[List]] = mapped_column(JSONB, nullable=True)
+    reid_feature: Mapped[Optional[List]] = mapped_column(JSON, nullable=True)
     appearance_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
     first_seen_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
@@ -175,8 +196,8 @@ class TrackedObject(Base):
 class Detection(Base):
     __tablename__ = "detections"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid.uuid4()))
-    camera_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("cameras.id"))
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=lambda: str(uuid.uuid4()))
+    camera_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("cameras.id", ondelete="CASCADE"))
     track_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     frame_number: Mapped[int] = mapped_column(Integer, nullable=False)
     timestamp: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
@@ -191,13 +212,13 @@ class Detection(Base):
     confidence: Mapped[float] = mapped_column(Float)
 
     # Pose keypoints
-    pose_keypoints: Mapped[Optional[List]] = mapped_column(JSONB, nullable=True)
+    pose_keypoints: Mapped[Optional[List]] = mapped_column(JSON, nullable=True)
 
     # Action predictions
-    action_predictions: Mapped[Optional[Dict]] = mapped_column(JSONB, nullable=True)
+    action_predictions: Mapped[Optional[Dict]] = mapped_column(JSON, nullable=True)
 
     # Zone info
-    zone_ids: Mapped[Optional[List]] = mapped_column(JSONB, nullable=True)
+    zone_ids: Mapped[Optional[List]] = mapped_column(JSON, nullable=True)
 
     camera: Mapped["Camera"] = relationship("Camera", back_populates="detections")
 
@@ -210,8 +231,8 @@ class Detection(Base):
 class Incident(Base):
     __tablename__ = "incidents"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid.uuid4()))
-    camera_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("cameras.id"))
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=lambda: str(uuid.uuid4()))
+    camera_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("cameras.id", ondelete="CASCADE"))
     incident_type: Mapped[IncidentType] = mapped_column(Enum(IncidentType))
     severity: Mapped[IncidentSeverity] = mapped_column(Enum(IncidentSeverity), default=IncidentSeverity.MEDIUM)
     status: Mapped[AlertStatus] = mapped_column(Enum(AlertStatus), default=AlertStatus.ACTIVE)
@@ -226,9 +247,9 @@ class Incident(Base):
     frame_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     # Context data
-    detection_data: Mapped[Optional[Dict]] = mapped_column(JSONB, nullable=True)
-    track_ids: Mapped[Optional[List]] = mapped_column(JSONB, nullable=True)
-    zone_id: Mapped[Optional[str]] = mapped_column(UUID(as_uuid=False), nullable=True)
+    detection_data: Mapped[Optional[Dict]] = mapped_column(JSON, nullable=True)
+    track_ids: Mapped[Optional[List]] = mapped_column(JSON, nullable=True)
+    zone_id: Mapped[Optional[str]] = mapped_column(Uuid(as_uuid=False), nullable=True)
 
     # Scores
     confidence_score: Mapped[float] = mapped_column(Float, default=0.0)
@@ -244,7 +265,7 @@ class Incident(Base):
 
     # Relationships
     camera: Mapped["Camera"] = relationship("Camera", back_populates="incidents")
-    alerts: Mapped[List["Alert"]] = relationship("Alert", back_populates="incident")
+    alerts: Mapped[List["Alert"]] = relationship("Alert", back_populates="incident", passive_deletes="all")
 
     __table_args__ = (
         Index("ix_incidents_camera_type", "camera_id", "incident_type"),
@@ -257,9 +278,9 @@ class Incident(Base):
 class Alert(Base):
     __tablename__ = "alerts"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid.uuid4()))
-    incident_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("incidents.id"))
-    camera_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("cameras.id"))
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=lambda: str(uuid.uuid4()))
+    incident_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("incidents.id", ondelete="CASCADE"))
+    camera_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("cameras.id", ondelete="CASCADE"))
 
     alert_type: Mapped[str] = mapped_column(String(100), nullable=False)
     message: Mapped[str] = mapped_column(Text, nullable=False)
@@ -267,7 +288,7 @@ class Alert(Base):
     status: Mapped[AlertStatus] = mapped_column(Enum(AlertStatus), default=AlertStatus.ACTIVE)
 
     # Delivery
-    delivered_via: Mapped[Optional[List]] = mapped_column(JSONB, nullable=True)
+    delivered_via: Mapped[Optional[List]] = mapped_column(JSON, nullable=True)
     delivered_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
     acknowledged_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
@@ -287,15 +308,15 @@ class Alert(Base):
 class CrowdAnalytics(Base):
     __tablename__ = "crowd_analytics"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid.uuid4()))
-    camera_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("cameras.id"))
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=lambda: str(uuid.uuid4()))
+    camera_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("cameras.id", ondelete="CASCADE"))
     timestamp: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     frame_number: Mapped[int] = mapped_column(Integer)
 
     person_count: Mapped[int] = mapped_column(Integer, default=0)
-    density_map: Mapped[Optional[List]] = mapped_column(JSONB, nullable=True)  # Compressed grid
-    flow_vectors: Mapped[Optional[List]] = mapped_column(JSONB, nullable=True)
-    heatmap_data: Mapped[Optional[List]] = mapped_column(JSONB, nullable=True)
+    density_map: Mapped[Optional[List]] = mapped_column(JSON, nullable=True)  # Compressed grid
+    flow_vectors: Mapped[Optional[List]] = mapped_column(JSON, nullable=True)
+    heatmap_data: Mapped[Optional[List]] = mapped_column(JSON, nullable=True)
 
     avg_velocity: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     congestion_score: Mapped[float] = mapped_column(Float, default=0.0)
@@ -308,7 +329,7 @@ class CrowdAnalytics(Base):
 class SystemMetrics(Base):
     __tablename__ = "system_metrics"
 
-    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=lambda: str(uuid.uuid4()))
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=lambda: str(uuid.uuid4()))
     timestamp: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     cpu_percent: Mapped[float] = mapped_column(Float)
@@ -328,13 +349,14 @@ class SystemMetrics(Base):
 
 # ─── Database Engine & Session ────────────────────────────────────────────────
 
-engine = create_async_engine(
-    settings.db.async_url,
-    pool_size=settings.db.pool_size,
-    max_overflow=settings.db.max_overflow,
-    echo=settings.debug,
-    pool_pre_ping=True,
-)
+engine = create_async_engine(settings.db.url, echo=settings.debug, pool_pre_ping=True)
+
+
+@event.listens_for(engine.sync_engine, "connect")
+def _sqlite_foreign_keys(connection, _record):
+    if engine.dialect.name == "sqlite":
+        connection.execute("PRAGMA foreign_keys=ON")
+
 
 AsyncSessionLocal = async_sessionmaker(
     engine,

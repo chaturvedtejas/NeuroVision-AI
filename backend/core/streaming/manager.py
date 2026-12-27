@@ -6,18 +6,17 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import io
+import os
 import queue
 import threading
 import time
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
 from loguru import logger
-from PIL import Image
 
 from app.action.recognizer import ActionRecognitionService
 from app.alerts.engine import SmartAlertEngine
@@ -137,12 +136,21 @@ class CameraStream:
                 self._cap.set(cv2.CAP_PROP_FPS, settings.streaming.target_fps)
                 self._cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # Minimize latency
 
+                # An uploaded video is read at its own speed and stops at the end.
+                is_file = isinstance(url, str) and os.path.isfile(url)
+                frame_gap = 1 / (self._cap.get(cv2.CAP_PROP_FPS) or 25) if is_file else 0
+
                 self.status = StreamStatus.RUNNING
+                self.error_message = None
                 retry_count = 0
                 logger.info(f"Camera {self.config.camera_id} connected successfully")
 
                 while not self._stop_event.is_set():
+                    read_at = time.perf_counter()
                     ret, frame = self._cap.read()
+                    if not ret and is_file:
+                        self.status = StreamStatus.STOPPED
+                        return
                     if not ret:
                         logger.warning(f"Frame read failed for camera {self.config.camera_id}")
                         break
@@ -165,6 +173,9 @@ class CameraStream:
                             pass
 
                     self._frame_queue.put_nowait((frame, time.time()))
+                    if is_file:
+                        self._stop_event.wait(max(0, frame_gap - (time.perf_counter() - read_at)))
+                self._cap.release()
 
             except Exception as e:
                 self.error_message = str(e)
@@ -180,7 +191,8 @@ class CameraStream:
                     self._cap.release()
                     self._cap = None
 
-                time.sleep(settings.streaming.reconnect_delay * retry_count)
+                if self._stop_event.wait(settings.streaming.reconnect_delay * retry_count):
+                    break
                 self.status = StreamStatus.CONNECTING
                 logger.info(f"Reconnecting camera {self.config.camera_id} (attempt {retry_count})")
 
@@ -248,16 +260,18 @@ class StreamPipeline:
             detection_frame.detections = tracked_boxes
 
         active_tracks = self._tracker.get_active_tracks(camera_id)
+        people = [t for t in active_tracks if t.class_name == "person"]
 
         # 3. Pose Estimation (every 3rd frame for performance)
         poses = []
         if camera_config.pose_enabled and frame_number % 3 == 0:
-            poses = self._pose.estimate(frame, tracked_boxes)
+            people_boxes = [b for b in tracked_boxes if b.class_name == "person"]
+            poses = await asyncio.to_thread(self._pose.estimate, frame, people_boxes)
 
         # 4. Action Recognition
         actions = []
-        if active_tracks:
-            actions = self._action.update(camera_id, active_tracks, poses)
+        if people:
+            actions = self._action.update(camera_id, people, poses)
 
         # 5. Trajectory Prediction
         trajectory_preds = []
@@ -334,6 +348,12 @@ class StreamPipeline:
             encoded_frame=encoded,
         )
 
+    def forget(self, camera_id: str) -> None:
+        """Drop tracks and timers of a stopped camera. The heatmap is kept."""
+        self._tracker.remove_camera(camera_id)
+        self._action.cleanup_camera(camera_id)
+        self._alerts.reset_camera_cooldowns(camera_id)
+
     def _visualize(
         self,
         frame: np.ndarray,
@@ -404,7 +424,6 @@ class StreamManager:
         pose.load()
 
         trajectory = TrajectoryPredictor()
-        trajectory.load()
 
         self._pipeline = StreamPipeline(
             detection_service=detect_svc,
@@ -451,8 +470,10 @@ class StreamManager:
             del self._processing_tasks[camera_id]
 
         if camera_id in self._streams:
-            self._streams[camera_id].stop()
+            await asyncio.to_thread(self._streams[camera_id].stop)
             del self._streams[camera_id]
+        if self._pipeline:
+            self._pipeline.forget(camera_id)
 
         logger.info(f"Camera {camera_id} removed")
 
@@ -463,13 +484,14 @@ class StreamManager:
     ) -> None:
         """Main async processing loop for a camera stream."""
         frame_number = 0
-        target_interval = 1.0 / settings.streaming.target_fps
-
         while True:
+            target_interval = 1.0 / settings.streaming.target_fps
             loop_start = time.perf_counter()
 
-            frame_data = stream.get_frame(timeout=0.1)
+            frame_data = await asyncio.to_thread(stream.get_frame, 0.1)
             if frame_data is None:
+                if stream.status == StreamStatus.STOPPED:
+                    return  # the uploaded video has ended
                 if not stream.is_running():
                     await asyncio.sleep(0.5)
                 continue
@@ -487,7 +509,7 @@ class StreamManager:
                     try:
                         await callback(result)
                     except Exception as e:
-                        logger.debug(f"Result callback error: {e}")
+                        logger.warning(f"Result callback error: {e}")
 
             except Exception as e:
                 logger.error(f"Pipeline error for camera {config.camera_id}: {e}")
@@ -497,6 +519,18 @@ class StreamManager:
             sleep_time = max(0, target_interval - elapsed)
             if sleep_time > 0:
                 await asyncio.sleep(sleep_time)
+
+    def set_zones(self, camera_id: str, zones: List[Dict]) -> None:
+        """Apply new zones to a camera that is already running."""
+        if camera_id in self._streams:
+            self._streams[camera_id].config.zones = zones
+
+    def get_heatmap(self, camera_id: str) -> Optional[np.ndarray]:
+        return self._pipeline._crowd.get_cumulative_heatmap_image(camera_id) if self._pipeline else None
+
+    async def shutdown(self) -> None:
+        for camera_id in list(self._streams):
+            await self.remove_camera(camera_id)
 
     def get_stream_status(self) -> Dict[str, Dict]:
         return {

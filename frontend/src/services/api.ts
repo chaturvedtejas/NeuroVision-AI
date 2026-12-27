@@ -1,7 +1,7 @@
 import axios from 'axios'
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1',
+  baseURL: import.meta.env.VITE_API_URL || '/api/v1',
   headers: { 'Content-Type': 'application/json' },
   timeout: 15000,
 })
@@ -65,8 +65,9 @@ export const analyticsApi = {
 
 export const systemApi = {
   status: () => api.get('/system/status').then((r) => r.data),
+  settings: () => api.get('/system/settings').then((r) => r.data),
+  saveSettings: (data: any) => api.put('/system/settings', data).then((r) => r.data),
   info: () => api.get('/system/info').then((r) => r.data),
-  health: () => axios.get('/health').then((r) => r.data),
 }
 
 // ─── Zones ────────────────────────────────────────────────────────────────

@@ -17,7 +17,6 @@ from app.action.recognizer import ActionPrediction, ActionType
 from app.anomaly.detector import AnomalyResult
 from config.settings import settings
 
-
 # ─── Alert cooldown tracker ───────────────────────────────────────────────────
 
 class CooldownManager:
@@ -63,7 +62,7 @@ ANOMALY_SEVERITY = {
 
 INCIDENT_TEMPLATES = {
     ActionType.FIGHTING: (
-        "Physical altercation detected between persons #{track_ids} "
+        "Physical altercation detected between persons {track_ids} "
         "at {camera_name}. Confidence: {confidence:.0%}."
     ),
     ActionType.FALLING: (
@@ -149,7 +148,7 @@ class IncidentReportGenerator:
             return f"No incidents detected at {camera_name} in the last {time_window_sec}s."
 
         summary_lines = [
-            f"NEUROVISION AI — INCIDENT REPORT",
+            "NEUROVISION AI — INCIDENT REPORT",
             f"Camera: {camera_name}",
             f"Analysis window: {time_window_sec}s",
             f"Total incidents: {len(incidents)}",
@@ -334,7 +333,8 @@ class SmartAlertEngine:
         congestion_score: float,
     ) -> Optional[AlertEvent]:
         """Alert on crowd congestion."""
-        if congestion_score < 0.8:
+        limits = settings.alerts
+        if congestion_score < limits.crowd_density_threshold and person_count < limits.max_persons_threshold:
             return None
         if not self._cooldown.can_alert(camera_id, "crowd_congestion", 60):
             return None

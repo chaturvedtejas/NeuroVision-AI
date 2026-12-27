@@ -10,6 +10,7 @@ import {
 } from 'recharts'
 import { clsx } from 'clsx'
 import { useNVStore } from '../store'
+import { useCameraStream } from '../hooks/useWebSocket'
 import { analyticsApi, incidentsApi } from '../services/api'
 import { useQuery } from '@tanstack/react-query'
 
@@ -266,6 +267,7 @@ function KpiCard({ icon: Icon, label, value, sub, color, pulse }: any) {
 }
 
 function CameraThumb({ camera, frameData }: any) {
+  useCameraStream(camera.status === 'online' ? camera.id : null)
   const isOnline = camera.status === 'online'
   return (
     <Link to={`/cameras/${camera.id}`} className="block">

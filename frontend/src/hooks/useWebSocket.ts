@@ -1,14 +1,13 @@
 import { useEffect, useRef, useCallback } from 'react'
 import { useNVStore } from '../store'
 
-const WS_BASE = import.meta.env.VITE_WS_URL || `ws://${window.location.hostname}:8000`
+const WS_BASE = import.meta.env.VITE_WS_URL || `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}`
 
 // ─── Camera Stream WebSocket ───────────────────────────────────────────────
 
 export function useCameraStream(cameraId: string | null) {
   const wsRef = useRef<WebSocket | null>(null)
   const setFrameData = useNVStore((s) => s.setFrameData)
-  const addAlert = useNVStore((s) => s.addAlert)
 
   useEffect(() => {
     if (!cameraId) return
@@ -25,10 +24,6 @@ export function useCameraStream(cameraId: string | null) {
         const data = JSON.parse(event.data)
         if (data.type === 'frame') {
           setFrameData(cameraId, data)
-          // Surface any alerts from this frame
-          if (data.alerts?.length) {
-            data.alerts.forEach((a: any) => addAlert({ ...a, timestamp: data.timestamp }))
-          }
         }
       } catch (e) {
         // ignore parse errors

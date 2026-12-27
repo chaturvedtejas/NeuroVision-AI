@@ -1,6 +1,6 @@
 """
 NeuroVision AI - Action Recognition
-Rule-based + ML action classification using pose, trajectory,
+Rule-based action classification using pose, trajectory,
 and motion features for surveillance-critical behaviors
 """
 from __future__ import annotations
@@ -12,7 +12,6 @@ from enum import Enum
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
-from loguru import logger
 
 from app.pose.estimator import Pose
 from app.tracking.tracker import TrackState
@@ -140,11 +139,10 @@ class RuleBasedActionClassifier:
 
     # Speed thresholds (normalized coords per second)
     SPEED_WALKING_MIN = 0.01
-    SPEED_WALKING_MAX = 0.06
     SPEED_RUNNING_MIN = 0.06
+    RUNNING_HEIGHTS_PER_SEC = 1.5
 
     # Loitering
-    LOITER_TIME_SEC = 60
     LOITER_MAX_DISPLACEMENT = 0.15
 
     # Fight detection: rapid velocity changes between two nearby persons
@@ -195,8 +193,12 @@ class RuleBasedActionClassifier:
             return fight_evidence
 
         # ── Speed-based classification ─────────────────────────────────────
-        if max_spd > self.SPEED_RUNNING_MIN:
-            confidence = min(0.95, 0.6 + (max_spd - self.SPEED_RUNNING_MIN) * 5)
+        # Compare speed with body height, so people close to the camera are not all "running".
+        # Walking is roughly 0.8 body heights per second. The average ignores single shaky frames.
+        height = float(np.mean([h for _, h in buffer.bbox_sizes]))
+        running_speed = max(self.SPEED_RUNNING_MIN, self.RUNNING_HEIGHTS_PER_SEC * height)
+        if speed > running_speed:
+            confidence = min(0.95, 0.6 + (speed / running_speed - 1) * 0.3)
             return ActionPrediction(
                 track_id=track.track_id,
                 action=ActionType.RUNNING,
@@ -206,10 +208,10 @@ class RuleBasedActionClassifier:
 
         # ── Loitering detection ─────────────────────────────────────────────
         if (
-            buffer.time_in_scene > self.LOITER_TIME_SEC
+            buffer.time_in_scene > settings.alerts.loiter_time_threshold
             and buffer.displacement < self.LOITER_MAX_DISPLACEMENT
         ):
-            confidence = min(0.9, 0.5 + (buffer.time_in_scene - self.LOITER_TIME_SEC) / 300)
+            confidence = min(0.9, 0.5 + (buffer.time_in_scene - settings.alerts.loiter_time_threshold) / 300)
             return ActionPrediction(
                 track_id=track.track_id,
                 action=ActionType.LOITERING,
@@ -241,7 +243,7 @@ class RuleBasedActionClassifier:
             )
 
         # ── Walking ─────────────────────────────────────────────────────────
-        if self.SPEED_WALKING_MIN <= speed <= self.SPEED_WALKING_MAX:
+        if speed >= self.SPEED_WALKING_MIN and buffer.speed_variance <= self.FIGHT_SPEED_VARIANCE_THRESHOLD:
             return ActionPrediction(
                 track_id=track.track_id,
                 action=ActionType.WALKING,
@@ -362,6 +364,7 @@ class ActionRecognitionService:
         stale = [tid for tid in cam_buffers if tid not in active_ids]
         for tid in stale:
             cam_buffers.pop(tid, None)
+            self._action_history[camera_id].pop(tid, None)
 
         return predictions
 
@@ -373,14 +376,6 @@ class ActionRecognitionService:
         for a in history:
             counts[a] = counts.get(a, 0) + 1
         return max(counts, key=counts.get)
-
-    def get_loiterers(self, camera_id: str) -> List[int]:
-        """Get track IDs currently loitering."""
-        return [
-            tid for tid, buf in self._buffers[camera_id].items()
-            if buf.time_in_scene > settings.alerts.loiter_time_threshold
-            and buf.displacement < 0.15
-        ]
 
     def cleanup_camera(self, camera_id: str) -> None:
         self._buffers.pop(camera_id, None)

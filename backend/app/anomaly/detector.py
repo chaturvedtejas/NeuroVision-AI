@@ -1,19 +1,14 @@
 """
 NeuroVision AI - Anomaly Detection
-Autoencoder-based unsupervised anomaly scoring
-plus statistical trajectory anomaly detection
+Unusual speed, abandoned bags and people in restricted zones
 """
 from __future__ import annotations
 
-import time
 from collections import defaultdict, deque
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 import numpy as np
-import torch
-import torch.nn as nn
-from loguru import logger
 
 from app.tracking.tracker import TrackState
 from config.settings import settings
@@ -39,53 +34,6 @@ class AnomalyResult:
             "details": self.details,
             "timestamp": self.timestamp,
         }
-
-
-# ─── Trajectory Autoencoder ───────────────────────────────────────────────────
-
-class TrajectoryAutoencoder(nn.Module):
-    """
-    Sequence autoencoder for trajectory anomaly detection.
-    Reconstruction error indicates how "unusual" a trajectory is.
-    """
-
-    def __init__(self, seq_len: int = 20, latent_dim: int = 16):
-        super().__init__()
-        self.seq_len = seq_len
-        input_dim = seq_len * 2  # Flattened x,y
-
-        # Encoder
-        self.encoder = nn.Sequential(
-            nn.Linear(input_dim, 128),
-            nn.LayerNorm(128),
-            nn.GELU(),
-            nn.Dropout(0.1),
-            nn.Linear(128, 64),
-            nn.LayerNorm(64),
-            nn.GELU(),
-            nn.Linear(64, latent_dim),
-        )
-
-        # Decoder
-        self.decoder = nn.Sequential(
-            nn.Linear(latent_dim, 64),
-            nn.LayerNorm(64),
-            nn.GELU(),
-            nn.Dropout(0.1),
-            nn.Linear(64, 128),
-            nn.LayerNorm(128),
-            nn.GELU(),
-            nn.Linear(128, input_dim),
-        )
-
-    def forward(self, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
-        z = self.encoder(x)
-        x_hat = self.decoder(z)
-        return x_hat, z
-
-    def reconstruction_error(self, x: torch.Tensor) -> torch.Tensor:
-        x_hat, _ = self.forward(x)
-        return torch.mean((x - x_hat) ** 2, dim=-1)
 
 
 # ─── Statistical Anomaly Detector ────────────────────────────────────────────
@@ -165,8 +113,7 @@ class AbandonedObjectDetector:
     by tracking their presence without an associated person nearby.
     """
 
-    def __init__(self, time_threshold: int = 30):
-        self.time_threshold = time_threshold
+    def __init__(self):
         # {camera_id: {track_id: (bbox_center, first_seen_time, last_person_nearby_time)}}
         self._object_records: Dict[str, Dict[int, Dict]] = defaultdict(dict)
 
@@ -227,7 +174,7 @@ class AbandonedObjectDetector:
             else:
                 alone_time = frame_timestamp - last_person
 
-            if alone_time > self.time_threshold:
+            if alone_time > settings.alerts.abandoned_time_threshold:
                 abandoned.append({
                     "track_id": tid,
                     "class_name": record["class_name"],
@@ -317,9 +264,7 @@ class AnomalyDetectionService:
 
     def __init__(self):
         self._stat_detector = StatisticalAnomalyDetector()
-        self._abandoned_detector = AbandonedObjectDetector(
-            time_threshold=settings.alerts.abandoned_time_threshold
-        )
+        self._abandoned_detector = AbandonedObjectDetector()
         self._zone_detector = ZoneIntrusionDetector()
         self._threshold = settings.ai.anomaly_threshold
 

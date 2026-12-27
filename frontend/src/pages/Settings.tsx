@@ -1,75 +1,63 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Settings, Cpu, Video, Bell, Shield, Save, RotateCcw } from 'lucide-react'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { systemApi } from '../services/api'
+
+// Kept outside the page, so an input does not lose focus while typing
+const S = ({ label, id, type = 'number', min, max, step, value, onChange, unit }: any) => (
+  <div className="flex items-center justify-between py-2 border-b border-nv-border/50 last:border-0">
+    <label htmlFor={id} className="text-xs text-nv-text">{label}</label>
+    <div className="flex items-center gap-2">
+      {type === 'checkbox' ? (
+        <button
+          onClick={() => onChange(!value)}
+          className={`w-10 h-5 rounded-full transition-colors relative ${value ? 'bg-nv-accent' : 'bg-nv-border'}`}
+        >
+          <div className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-transform shadow ${value ? 'left-5' : 'left-0.5'}`} />
+        </button>
+      ) : (
+        <div className="flex items-center gap-1">
+          <input
+            id={id}
+            type="number"
+            min={min} max={max} step={step}
+            value={value}
+            onChange={(e) => onChange(type === 'number' ? e.target.valueAsNumber : e.target.value)}
+            className="nv-input w-20 text-right text-xs font-mono"
+          />
+          {unit && <span className="text-[10px] text-nv-muted w-8">{unit}</span>}
+        </div>
+      )}
+    </div>
+  </div>
+)
 
 export default function SettingsPage() {
   const { data: sysInfo } = useQuery({ queryKey: ['sys-info'], queryFn: systemApi.info })
   const { data: sysStatus } = useQuery({ queryKey: ['sys-status'], queryFn: systemApi.status })
 
-  const [settings, setSettings] = useState({
-    confidence_threshold: 0.45,
-    iou_threshold: 0.45,
-    target_fps: 25,
-    jpeg_quality: 85,
-    loiter_time: 60,
-    abandoned_time: 30,
-    crowd_threshold: 0.7,
-    max_persons: 50,
-    half_precision: true,
-    pose_enabled: true,
-    trajectory_enabled: true,
-    anomaly_enabled: true,
-  })
+  const { data: current } = useQuery({ queryKey: ['settings'], queryFn: systemApi.settings })
+  const [settings, setSettings] = useState<any>(null)
+  useEffect(() => { if (current) setSettings(current) }, [current])
+  const save = useMutation({ mutationFn: () => systemApi.saveSettings(settings) })
+  const saved = save.isSuccess
 
-  const [saved, setSaved] = useState(false)
-
-  const handleSave = () => {
-    // In production, POST to /api/v1/system/settings
-    setSaved(true)
-    setTimeout(() => setSaved(false), 2000)
-  }
-
-  const S = ({ label, id, type = 'number', min, max, step, value, onChange, unit }: any) => (
-    <div className="flex items-center justify-between py-2 border-b border-nv-border/50 last:border-0">
-      <label htmlFor={id} className="text-xs text-nv-text">{label}</label>
-      <div className="flex items-center gap-2">
-        {type === 'checkbox' ? (
-          <button
-            onClick={() => onChange(!value)}
-            className={`w-10 h-5 rounded-full transition-colors relative ${value ? 'bg-nv-accent' : 'bg-nv-border'}`}
-          >
-            <div className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-transform shadow ${value ? 'left-5' : 'left-0.5'}`} />
-          </button>
-        ) : (
-          <div className="flex items-center gap-1">
-            <input
-              id={id}
-              type="number"
-              min={min} max={max} step={step}
-              value={value}
-              onChange={(e) => onChange(type === 'number' ? parseFloat(e.target.value) : e.target.value)}
-              className="nv-input w-20 text-right text-xs font-mono"
-            />
-            {unit && <span className="text-[10px] text-nv-muted w-8">{unit}</span>}
-          </div>
-        )}
-      </div>
-    </div>
-  )
+  if (!settings) return <p className="text-sm text-nv-muted">Loading settings…</p>
 
   return (
     <div className="space-y-4 max-w-3xl">
+      {save.isError && <p role="alert" className="text-xs text-nv-red">Not saved. Check that every value is within its range.</p>}
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-lg font-bold text-nv-text flex items-center gap-2">
             <Settings className="w-5 h-5 text-nv-muted" /> Settings
           </h1>
-          <p className="text-xs text-nv-muted">Configure AI pipeline and system parameters</p>
+          <p className="text-xs text-nv-muted">Changes apply at once and last until the server restarts. Edit .env to keep them.</p>
         </div>
         <button
-          onClick={handleSave}
+          onClick={() => save.mutate()}
+          disabled={save.isPending}
           className={`nv-btn flex items-center gap-2 transition-all ${saved ? 'bg-nv-accent/20 text-nv-accent border border-nv-accent/30' : 'nv-btn-primary'}`}
         >
           <Save className="w-3.5 h-3.5" />
@@ -89,18 +77,6 @@ export default function SettingsPage() {
           <S label="IoU Threshold" id="iou" min={0.1} max={0.99} step={0.05}
             value={settings.iou_threshold} unit="ratio"
             onChange={(v: number) => setSettings({ ...settings, iou_threshold: v })} />
-          <S label="Half Precision (FP16)" id="half" type="checkbox"
-            value={settings.half_precision}
-            onChange={(v: boolean) => setSettings({ ...settings, half_precision: v })} />
-          <S label="Pose Estimation" id="pose" type="checkbox"
-            value={settings.pose_enabled}
-            onChange={(v: boolean) => setSettings({ ...settings, pose_enabled: v })} />
-          <S label="Trajectory Prediction" id="traj" type="checkbox"
-            value={settings.trajectory_enabled}
-            onChange={(v: boolean) => setSettings({ ...settings, trajectory_enabled: v })} />
-          <S label="Anomaly Detection" id="anom" type="checkbox"
-            value={settings.anomaly_enabled}
-            onChange={(v: boolean) => setSettings({ ...settings, anomaly_enabled: v })} />
         </div>
 
         {/* Streaming */}
@@ -175,15 +151,10 @@ export default function SettingsPage() {
       {/* Reset button */}
       <div className="flex justify-end">
         <button
-          onClick={() => setSettings({
-            confidence_threshold: 0.45, iou_threshold: 0.45, target_fps: 25,
-            jpeg_quality: 85, loiter_time: 60, abandoned_time: 30,
-            crowd_threshold: 0.7, max_persons: 50, half_precision: true,
-            pose_enabled: true, trajectory_enabled: true, anomaly_enabled: true,
-          })}
+          onClick={() => setSettings(current)}
           className="flex items-center gap-2 text-xs text-nv-muted hover:text-nv-text transition-colors"
         >
-          <RotateCcw className="w-3.5 h-3.5" /> Reset to defaults
+          <RotateCcw className="w-3.5 h-3.5" /> Undo changes
         </button>
       </div>
     </div>

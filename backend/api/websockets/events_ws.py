@@ -69,6 +69,7 @@ class EventBroadcaster:
 
     async def system_metrics_loop(self) -> None:
         import psutil
+        tick = 0
         while True:
             try:
                 cpu = psutil.cpu_percent(interval=None)
@@ -92,7 +93,7 @@ class EventBroadcaster:
                     if statuses else 0.0
                 )
 
-                await self.emit("system_metrics", {
+                metrics = {
                     "cpu_percent": round(cpu, 1),
                     "memory_percent": round(mem.percent, 1),
                     "memory_used_gb": round(mem.used / 1e9, 2),
@@ -102,8 +103,14 @@ class EventBroadcaster:
                     "active_cameras": active,
                     "total_cameras": len(statuses),
                     "avg_fps": round(avg_fps, 1),
+                    "total_fps": round(sum(s["fps"] for s in statuses.values()), 1),
                     "ws_clients": self.client_count,
-                })
+                }
+                await self.emit("system_metrics", metrics)
+                if tick % 15 == 0:  # every 30 seconds
+                    from services.recorder import save_metrics
+                    await save_metrics(metrics)
+                tick += 1
             except Exception as e:
                 logger.debug(f"Metrics broadcast error: {e}")
 
